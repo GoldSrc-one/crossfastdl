@@ -1,7 +1,5 @@
 using System.Text.RegularExpressions;
 
-string baseDir = "..";
-
 Regex[] paths = [
     new(@"gfx/.*(\.bmp|\.tga)$"),
     new(@"maps/.*(\.bsp|\.txt)$"),
@@ -12,35 +10,30 @@ Regex[] paths = [
     new(@".*(\.wad)$"),
 ];
 
-var lowerCaseToFileName = new Dictionary<string, string>();
-
-foreach (var fileName in Directory.GetFiles(baseDir, "*.*", new EnumerationOptions()
+Dictionary<string, string> BuildCaseMap(string baseDir)
 {
-    RecurseSubdirectories = true
-}))
-{
-    var mixedCaseFileName = Path.GetRelativePath(baseDir, Path.GetFullPath(fileName)).Replace('\\', '/');
-    var lowerCaseFileName = mixedCaseFileName.ToLowerInvariant();
-    if (mixedCaseFileName == lowerCaseFileName)
-        continue;
+    var lowerCaseToFileName = new Dictionary<string, string>();
+    foreach (var fileName in Directory.GetFiles(baseDir, "*.*", new EnumerationOptions()
+    {
+        RecurseSubdirectories = true
+    }))
+    {
+        var mixedCaseFileName = Path.GetRelativePath(baseDir, Path.GetFullPath(fileName)).Replace('\\', '/');
+        var lowerCaseFileName = mixedCaseFileName.ToLowerInvariant();
+        if (mixedCaseFileName == lowerCaseFileName)
+            continue;
 
-    if (!paths.Any(p => p.IsMatch(lowerCaseFileName)))
-        continue;
+        if (!paths.Any(p => p.IsMatch(lowerCaseFileName)))
+            continue;
 
-    lowerCaseToFileName.Add(lowerCaseFileName, mixedCaseFileName);
+        lowerCaseToFileName.Add(lowerCaseFileName, mixedCaseFileName);
+    }
+    return lowerCaseToFileName;
 }
 
-var builder = WebApplication.CreateBuilder(args);
-
-builder.Services.AddResponseCompression();
-
-var app = builder.Build();
-
-app.UseResponseCompression();
-
-app.MapGet("/{gameDirString}/{**fileName}", (string gameDirString, string fileName) => {
-
-    if(gameDirString.Contains('.') || gameDirString.Contains('/') || gameDirString.Contains('\\') || fileName.Contains("..") || fileName.StartsWith(".") || fileName.Contains(":") || fileName.Contains('\\'))
+IResult Serve(string baseDir, Dictionary<string, string> lowerCaseToFileName, string gameDirString, string fileName)
+{
+    if (gameDirString.Contains('.') || gameDirString.Contains('/') || gameDirString.Contains('\\') || fileName.Contains("..") || fileName.StartsWith(".") || fileName.Contains(":") || fileName.Contains('\\'))
         return Results.NotFound();
 
     var lowerCaseFileName = fileName.ToLowerInvariant();
@@ -63,6 +56,29 @@ app.MapGet("/{gameDirString}/{**fileName}", (string gameDirString, string fileNa
         return Results.File(fullPath);
     }
     return Results.NotFound();
-});
+}
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddResponseCompression();
+
+var instances = builder.Configuration.GetSection("Instances").GetChildren()
+    .Where(c => !string.IsNullOrEmpty(c.Value))
+    .ToDictionary(c => c.Key, c => (Root: c.Value!, Map: BuildCaseMap(c.Value!)), StringComparer.OrdinalIgnoreCase);
+
+var app = builder.Build();
+
+app.UseResponseCompression();
+
+if (instances.Count == 0)
+{
+    var map = BuildCaseMap("..");
+    app.MapGet("/{gameDirString}/{**fileName}", (string gameDirString, string fileName) => Serve("..", map, gameDirString, fileName));
+}
+else
+{
+    app.MapGet("/{instance}/{gameDirString}/{**fileName}", (string instance, string gameDirString, string fileName) =>
+        instances.TryGetValue(instance, out var i) ? Serve(i.Root, i.Map, gameDirString, fileName) : Results.NotFound());
+}
 
 app.Run();
