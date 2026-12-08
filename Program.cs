@@ -31,9 +31,16 @@ Dictionary<string, string> BuildCaseMap(string baseDir)
     return lowerCaseToFileName;
 }
 
-IResult Serve(string baseDir, Dictionary<string, string> lowerCaseToFileName, string gameDirString, string fileName)
+string[] ListGameDirs(string baseDir) => Directory.GetDirectories(baseDir)
+    .Select(d => Path.GetFileName(d))
+    .Where(d => !d.StartsWith('.'))
+    .OrderBy(d => d.Equals("crossplay", StringComparison.OrdinalIgnoreCase) ? 0 : d.Equals("valve", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+    .ThenBy(d => d, StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+
+IResult Serve(string baseDir, Dictionary<string, string> lowerCaseToFileName, string[] gameDirs, string fileName)
 {
-    if (gameDirString.Contains('.') || gameDirString.Contains('/') || gameDirString.Contains('\\') || fileName.Contains("..") || fileName.StartsWith(".") || fileName.Contains(":") || fileName.Contains('\\'))
+    if (fileName.Contains("..") || fileName.StartsWith(".") || fileName.StartsWith('/') || fileName.Contains(":") || fileName.Contains('\\'))
         return Results.NotFound();
 
     var lowerCaseFileName = fileName.ToLowerInvariant();
@@ -41,20 +48,27 @@ IResult Serve(string baseDir, Dictionary<string, string> lowerCaseToFileName, st
     if (!paths.Any(p => p.IsMatch(lowerCaseFileName)))
         return Results.NotFound();
 
-    var gameDirs = gameDirString.Split('+', StringSplitOptions.RemoveEmptyEntries);
-    foreach (var gameDir in gameDirs)
+    string? Resolve(string gameDir, string file)
     {
-        var relativePath = Path.GetRelativePath(baseDir, Path.GetFullPath(Path.Combine(baseDir, gameDir, lowerCaseFileName))).Replace('\\', '/');
+        var relativePath = Path.GetRelativePath(baseDir, Path.GetFullPath(Path.Combine(baseDir, gameDir, file))).Replace('\\', '/');
         if (lowerCaseToFileName.TryGetValue(relativePath, out string? mixedCasePath))
             relativePath = mixedCasePath;
 
         var fullPath = Path.GetFullPath(Path.Combine(baseDir, relativePath));
-
-        if (!File.Exists(fullPath))
-            continue;
-
-        return Results.File(fullPath);
+        return File.Exists(fullPath) ? fullPath : null;
     }
+
+    foreach (var gameDir in gameDirs)
+    {
+        if (Resolve(gameDir, lowerCaseFileName) is { } fullPath)
+            return Results.File(fullPath);
+    }
+
+    var parts = lowerCaseFileName.Split('/', 3);
+    var virtualGameDir = parts.Length == 3 ? gameDirs.FirstOrDefault(g => g.Equals(parts[1], StringComparison.OrdinalIgnoreCase)) : null;
+    if (virtualGameDir != null && Resolve(virtualGameDir, $"{parts[0]}/{parts[2]}") is { } virtualPath)
+        return Results.File(virtualPath);
+
     return Results.NotFound();
 }
 
@@ -64,7 +78,7 @@ builder.Services.AddResponseCompression();
 
 var instances = builder.Configuration.GetSection("Instances").GetChildren()
     .Where(c => !string.IsNullOrEmpty(c.Value))
-    .ToDictionary(c => c.Key, c => (Root: c.Value!, Map: BuildCaseMap(c.Value!)), StringComparer.OrdinalIgnoreCase);
+    .ToDictionary(c => c.Key, c => (Root: c.Value!, Map: BuildCaseMap(c.Value!), Dirs: ListGameDirs(c.Value!)), StringComparer.OrdinalIgnoreCase);
 
 var app = builder.Build();
 
@@ -73,12 +87,13 @@ app.UseResponseCompression();
 if (instances.Count == 0)
 {
     var map = BuildCaseMap("..");
-    app.MapGet("/{gameDirString}/{**fileName}", (string gameDirString, string fileName) => Serve("..", map, gameDirString, fileName));
+    var dirs = ListGameDirs("..");
+    app.MapGet("/{**fileName}", (string fileName) => Serve("..", map, dirs, fileName));
 }
 else
 {
-    app.MapGet("/{instance}/{gameDirString}/{**fileName}", (string instance, string gameDirString, string fileName) =>
-        instances.TryGetValue(instance, out var i) ? Serve(i.Root, i.Map, gameDirString, fileName) : Results.NotFound());
+    app.MapGet("/{instance}/{**fileName}", (string instance, string fileName) =>
+        instances.TryGetValue(instance, out var i) ? Serve(i.Root, i.Map, i.Dirs, fileName) : Results.NotFound());
 }
 
 app.Run();
