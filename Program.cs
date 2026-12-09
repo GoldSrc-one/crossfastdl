@@ -38,9 +38,9 @@ string[] ListGameDirs(string baseDir) => Directory.GetDirectories(baseDir)
     .ThenBy(d => d, StringComparer.OrdinalIgnoreCase)
     .ToArray();
 
-IResult Serve(string baseDir, Dictionary<string, string> lowerCaseToFileName, string[] gameDirs, string fileName)
+IResult Serve(string baseDir, Dictionary<string, string> lowerCaseToFileName, string[] gameDirs, string? fileName)
 {
-    if (fileName.Contains("..") || fileName.StartsWith(".") || fileName.StartsWith('/') || fileName.Contains(":") || fileName.Contains('\\'))
+    if (string.IsNullOrEmpty(fileName) || fileName.Contains("..") || fileName.StartsWith(".") || fileName.StartsWith('/') || fileName.Contains(":") || fileName.Contains('\\'))
         return Results.NotFound();
 
     var lowerCaseFileName = fileName.ToLowerInvariant();
@@ -88,11 +88,11 @@ if (instances.Count == 0)
 {
     var map = BuildCaseMap("..");
     var dirs = ListGameDirs("..");
-    app.MapGet("/{**fileName}", (string fileName) => Serve("..", map, dirs, fileName));
+    app.MapGet("/{**fileName}", (string? fileName) => Serve("..", map, dirs, fileName));
 }
 else
 {
-    app.MapGet("/{instance}/{**fileName}", (string instance, string fileName) =>
+    app.MapGet("/{instance}/{**fileName}", (string instance, string? fileName) =>
         instances.TryGetValue(instance, out var i) ? Serve(i.Root, i.Map, i.Dirs, fileName) : Results.NotFound());
 }
 
