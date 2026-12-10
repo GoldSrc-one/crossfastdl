@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 
 Regex[] paths = [
+    new(@"events/.*(\.sc)$"),
     new(@"gfx/.*(\.bmp|\.tga)$"),
     new(@"maps/.*(\.bsp|\.txt)$"),
     new(@"models/.*(\.mdl)$"),
